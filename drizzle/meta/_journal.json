@@ -22,6 +22,13 @@
       "when": 1798623598213,
       "tag": "0003_raw_line",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1798646771758,
+      "tag": "0004_drop_name_column",
+      "breakpoints": true
     }
   ]
 }

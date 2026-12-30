@@ -31,3 +31,11 @@
 ## Edit 2026-12-30: batch intake
 - User: `现在他只能单条发布，我要批量发布，给他多条信息，给他多张图片，他按顺序匹配文字和图片去发布`.
 - Create form: multi-line textarea (one product per line) + multi-image upload numbered in pick order; line N pairs with image N; per-item pairing preview with missing/extra image warnings; whole batch queued via `createTasksBatch` (max 50). Single line + single image still works. Editing stays single-item.
+
+## Edit 2026-12-31: no product name, 简介 carries everything
+- User: `办公室的发布员是不是也需要适配一下` — mini-program products dropped the 名称 field; all info lives in 简介.
+- Removed `name` everywhere: DB column dropped (migration 0004), actions no longer accept/return it, `description` is now required. Batch parse + pairing preview + edit preview + task cards show only 简介/价格/分类/图片; parse拼齐型号+颜色+尺寸+电池+保修+成色+详情 into 简介. Existing rows keep their 简介/价格/分类/图片.
+
+## Edit 2026-12-31: immersive office scene
+- User sent a reference screenshot: night high-rise office illustration on top, members as floating labels (avatar+name+green 待命 dot), dark member strip below (selected highlighted), then selected member info card. Members: 甜甜·总控、商品发布员， plus empty seats. Clicking scene label or strip switches member; publisher shows existing batch intake + queue + published records, data untouched.
+- Scene image generated with media.image_gen (anime-style night office, floor-to-ceiling windows/city night, multi-monitor desks, warm light, no text), saved as `client/src/assets/office-scene.jpg (converted from generated webp; the CSS scanner chokes on webp binaries)` (2048x1152), imported by client. 6 members: 甜甜·总控 (center desk), 商品发布员 (right-front desk, default selected so queue shows on open), 4 空位 at empty desks/sofa. Whole page switched to a dark navy theme to blend with the scene. No server/schema changes.

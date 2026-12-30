@@ -1,4 +1,5 @@
 // 东兴数码办公室：商品发布员的发布任务队列。
+// 与小程序一致：商品没有名称字段，所有信息都在简介里，只另存价格/分类/图片。
 // 用户提交商品图片与信息 -> 待确认 -> 确认后发布中 -> 已发布 / 已取消。
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
 import { desc, eq } from "drizzle-orm";
@@ -7,11 +8,11 @@ import * as schema from "./schema";
 const statusSchema = z.enum(["pending", "publishing", "published", "cancelled"]);
 
 const taskFields = {
-  name: z.string().trim().min(1, "请填写商品名称").max(80),
   price: z.number().nonnegative("价格不能为负数").max(10_000_000),
   category: z.string().trim().max(30).default(""),
   subcategory: z.string().trim().max(40).default(""),
-  description: z.string().trim().max(500).default(""),
+  // 简介是唯一信息载体：型号、颜色、尺寸、电池、保修、成色、详情都拼在这里。
+  description: z.string().trim().min(1, "请填写商品简介").max(500),
   note: z.string().trim().max(500).default(""),
   rawLine: z.string().trim().max(500).default(""),
 };
@@ -27,7 +28,6 @@ const imageInput = z
 const taskOut = z.object({
   id: z.number(),
   seedKey: z.string().nullable(),
-  name: z.string(),
   price: z.number(),
   category: z.string(),
   subcategory: z.string(),
@@ -51,7 +51,6 @@ async function toOut(ctx: Ctx, row: TaskRow): Promise<z.infer<typeof taskOut>> {
   return {
     id: row.id,
     seedKey: row.seedKey,
-    name: row.name,
     price: row.price,
     category: row.category,
     subcategory: row.subcategory,
@@ -105,7 +104,6 @@ export const Actions = {
       const [row] = await db
         .insert(schema.publishTasks)
         .values({
-          name: args.name,
           price: args.price,
           category: args.category,
           subcategory: args.subcategory,
@@ -139,7 +137,6 @@ export const Actions = {
       for (const item of args.items) {
         const imageBlobKey = item.image ? await storeImage(ctx, item.image) : null;
         await db.insert(schema.publishTasks).values({
-          name: item.name,
           price: item.price,
           category: item.category,
           subcategory: item.subcategory,
@@ -186,7 +183,6 @@ export const Actions = {
       const [row] = await db
         .update(schema.publishTasks)
         .set({
-          name: args.name,
           price: args.price,
           category: args.category,
           subcategory: args.subcategory,
@@ -247,33 +243,4 @@ export const Actions = {
     },
   }),
 
-  seedInitialTask: defineAction({
-    description: "首次打开时放入用户已提交、正在发布的那台苹果 Ultra4（仅一次）。",
-    request: z.object({}),
-    response: z.object({ seeded: z.boolean() }),
-    async handler(ctx) {
-      const db = ctx.db<typeof schema>();
-      const [existing] = await db
-        .select()
-        .from(schema.publishTasks)
-        .where(eq(schema.publishTasks.seedKey, "ultra4-4800"));
-      if (existing) return { seeded: false };
-      const now = new Date();
-      await db.insert(schema.publishTasks).values({
-        seedKey: "ultra4-4800",
-        name: "苹果Ultra4",
-        price: 4800,
-        category: "苹果手表",
-        subcategory: "Ultra4",
-        description: "苹果 Ultra4 黑色 49MM，电池100%，保修到27.9.18，A，系统27，全套",
-        note: "另一台，新增发布（店里已有一台同款 ¥4899 在售）",
-        rawLine: "苹果 Ultra4\t黑色\t49MM\t100%，27.9.18\tA\t系统27 全套\t4800",
-        status: "publishing",
-        createdAt: now,
-        updatedAt: now,
-      });
-      ctx.invalidateQueries();
-      return { seeded: true };
-    },
-  }),
 } satisfies ActionsModule;

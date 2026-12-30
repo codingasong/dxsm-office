@@ -3,7 +3,6 @@ import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 export const publishTasks = sqliteTable("publish_tasks", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   seedKey: text("seed_key").unique(),
-  name: text("name").notNull(),
   price: real("price").notNull(),
   category: text("category").notNull().default(""),
   subcategory: text("subcategory").notNull().default(""),

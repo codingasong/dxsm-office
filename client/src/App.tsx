@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "rea
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim, setFailureNoticeText } from "@hatch/space-sdk/client";
 import { api, type ApiResponse } from "./api";
+import officeScene from "./assets/office-scene.jpg";
 
 
 setFailureNoticeText(() => "操作失败，请检查网络后重试。");
@@ -19,6 +20,75 @@ const STATUS_META: Record<Status, { label: string; color: string; bg: string }> 
 const FORMAT_HINT = "产品型号 · 颜色 · 尺寸 · 电池·保修 · 成色 · 详情/系统/版本 · 零售价";
 const EXAMPLE_LINE = "苹果 Ultra4\t黑色\t49MM\t100%，27.9.18\tA\t系统27 全套\t4800";
 
+/**
+ * 办公室成员。labelPos 是悬浮标签在场景图上的位置（百分比，对应图中的工位）：
+ * 甜甜在中间弧形工位，发布员在右前工位，空位分布在空工位与沙发区。
+ */
+const MEMBERS = [
+  {
+    id: "tiantian",
+    name: "甜甜 · 总控",
+    shortName: "甜甜",
+    status: "待命",
+    avatarChar: "甜",
+    avatarBg: "#d95f8e",
+    empty: false,
+    labelPos: { left: "47%", top: "35%" },
+  },
+  {
+    id: "publisher",
+    name: "商品发布员",
+    shortName: "发布员",
+    status: "待命",
+    avatarChar: "发",
+    avatarBg: "#f0732f",
+    empty: false,
+    labelPos: { left: "80%", top: "63%" },
+  },
+  {
+    id: "empty1",
+    name: "空位",
+    shortName: "空位",
+    status: "待添加",
+    avatarChar: "＋",
+    avatarBg: "#3a4566",
+    empty: true,
+    labelPos: { left: "15%", top: "38%" },
+  },
+  {
+    id: "empty2",
+    name: "空位",
+    shortName: "空位",
+    status: "待添加",
+    avatarChar: "＋",
+    avatarBg: "#3a4566",
+    empty: true,
+    labelPos: { left: "16%", top: "67%" },
+  },
+  {
+    id: "empty3",
+    name: "空位",
+    shortName: "空位",
+    status: "待添加",
+    avatarChar: "＋",
+    avatarBg: "#3a4566",
+    empty: true,
+    labelPos: { left: "52%", top: "71%" },
+  },
+  {
+    id: "empty4",
+    name: "空位",
+    shortName: "空位",
+    status: "待添加",
+    avatarChar: "＋",
+    avatarBg: "#3a4566",
+    empty: true,
+    labelPos: { left: "84%", top: "41%" },
+  },
+] as const;
+
+type MemberId = (typeof MEMBERS)[number]["id"];
+
 function formatPrice(price: number): string {
   return `¥ ${price.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
 }
@@ -34,9 +104,14 @@ function formatTime(iso: string): string {
   });
 }
 
+/** Short label for notices/buttons, taken from the 简介 (there is no 名称). */
+function taskLabel(task: Task): string {
+  const text = task.description.trim();
+  return text.length > 28 ? `${text.slice(0, 28)}…` : text || "这件商品";
+}
+
 function taskImage(task: Task): string | null {
   if (task.imageUrl) return task.imageUrl;
-  
   return null;
 }
 
@@ -55,7 +130,6 @@ async function fileToImage(file: File): Promise<{ dataBase64: string; mimeType: 
 }
 
 interface ParsedLine {
-  name: string;
   price: number | null;
   category: string;
   subcategory: string;
@@ -71,7 +145,7 @@ interface ParsedLine {
 function parseLine(raw: string): ParsedLine {
   const line = raw.trim();
   const problems: string[] = [];
-  if (!line) return { name: "", price: null, category: "", subcategory: "", description: "", problems };
+  if (!line) return { price: null, category: "", subcategory: "", description: "", problems };
 
   let parts = line.split(/\t|\||\s{2,}/).map((p) => p.trim());
   if (parts.length < 3) {
@@ -97,16 +171,18 @@ function parseLine(raw: string): ParsedLine {
   const [model = "", color = "", size = "", battery = "", condition = ""] = parts;
   const detail = parts.slice(5).filter(Boolean).join(" ");
 
-  const name = model.replace(/\s+/g, "");
-  if (!name) problems.push("没读出产品型号");
+  if (!model.trim()) problems.push("没读出产品型号");
   if (price === null) problems.push("最后一项应是零售价（数字）");
 
-  const batteryText = battery.replace(/^(\d+%?)[，,]\s*(.+)$/, "电池$1，保修到$2");
+  // 小程序商品没有名称：型号、颜色、尺寸、电池、保修、成色、详情全部拼进简介。
+  const batteryText = battery
+    .replace(/^(\d+%?)[，,]\s*(.+)$/, "电池$1，保修到$2")
+    .replace(/^(\d+%)$/, "电池$1");
   const head = [model, color, size].filter(Boolean).join(" ");
   const description = [head, batteryText, condition, detail].filter(Boolean).join("，");
 
   const { category, subcategory } = inferCategory(model);
-  return { name, price, category, subcategory, description, problems };
+  return { price, category, subcategory, description, problems };
 }
 
 function inferCategory(model: string): { category: string; subcategory: string } {
@@ -147,6 +223,8 @@ export function App() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
   const [queueFilter, setQueueFilter] = useState<"all" | Status>("all");
+  // 默认选中商品发布员，打开就能看到发布队列；点场景标签或成员条切换。
+  const [selectedMember, setSelectedMember] = useState<MemberId>("publisher");
   const fileRef = useRef<HTMLInputElement>(null);
 
   // One non-empty line = one product (a single line still works as before).
@@ -162,7 +240,6 @@ export function App() {
   const effective: ParsedLine =
     legacyUnchanged && editing
       ? {
-          name: editing.name,
           price: editing.price,
           category: editing.category,
           subcategory: editing.subcategory,
@@ -173,7 +250,6 @@ export function App() {
 
   const save = useMutation({
     mutationFn: async (payload: {
-      name: string;
       price: number;
       category: string;
       subcategory: string;
@@ -183,7 +259,7 @@ export function App() {
       image: { dataBase64: string; mimeType: string } | null;
     }) => await api.updateTask({ id: editing?.id ?? 0, ...payload, removeImage }),
     onSuccess: ({ task }) => {
-      setNotice(`已保存「${task.name}」的修改。`);
+      setNotice(`已保存「${taskLabel(task)}」的修改。`);
       closeForm();
     },
     onError: (e) => setFormError(e instanceof Error ? e.message : "保存失败，请重试"),
@@ -193,7 +269,6 @@ export function App() {
   const saveBatch = useMutation({
     mutationFn: async (
       items: {
-        name: string;
         price: number;
         category: string;
         subcategory: string;
@@ -219,10 +294,10 @@ export function App() {
     mutationFn: (args: { id: number; status: Status }) => api.setTaskStatus(args),
     onSuccess: ({ task }) => {
       const msgs: Record<Status, string> = {
-        pending: `「${task.name}」已回到待确认。`,
-        publishing: `已确认「${task.name}」，发布员开始上架。`,
-        published: `「${task.name}」已标记为已发布。`,
-        cancelled: `「${task.name}」已取消发布。`,
+        pending: `「${taskLabel(task)}」已回到待确认。`,
+        publishing: `已确认「${taskLabel(task)}」，发布员开始上架。`,
+        published: `「${taskLabel(task)}」已标记为已发布。`,
+        cancelled: `「${taskLabel(task)}」已取消发布。`,
       };
       setNotice(msgs[task.status]);
     },
@@ -259,7 +334,7 @@ export function App() {
     setEditing(task);
     const startLine =
       task.rawLine ||
-      [task.name, "", "", "", "", task.description, String(task.price)].join("\t");
+      [task.description, "", "", "", "", "", String(task.price)].join("\t");
     setLine(startLine);
     setInitialLine(startLine);
     setFormError("");
@@ -301,7 +376,6 @@ export function App() {
       setFormError("");
       const first = pickedImages[0];
       save.mutate({
-        name: effective.name,
         price: effective.price,
         category: effective.category,
         subcategory: effective.subcategory,
@@ -325,7 +399,6 @@ export function App() {
       batchParsed.map((item, i) => {
         const img = pickedImages[i];
         return {
-          name: item.name,
           price: item.price ?? 0,
           category: item.category,
           subcategory: item.subcategory,
@@ -359,75 +432,213 @@ export function App() {
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
-      <main className="mx-auto w-full max-w-3xl px-4 pb-10">
-        <p className="pt-4 text-sm text-[var(--dim)]">
-          东兴数码 · 沈阳市大东区东北通讯市场北区一楼B19
-        </p>
-
-        {/* ---- 角色区 ---- */}
-        <section aria-label="办公室角色" className="mt-3">
-          <div className="rounded-[var(--radius)] bg-[var(--ink)] p-5 text-[var(--on-ink)]">
-            <div className="flex items-start gap-4">
-              <div
-                aria-hidden="true"
-                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent)] text-2xl font-bold text-[var(--on-accent)]"
-              >
-                发
-              </div>
-              <div className="min-w-0">
-                <h1 className="text-xl font-bold">商品发布员</h1>
-                <p className="mt-0.5 text-sm opacity-75">
-                  负责把商品上架到「东兴数码」小程序
-                  {counts.publishing > 0 ? ` · 正在发布 ${counts.publishing} 件` : ""}
-                  {counts.pending > 0 ? ` · 待确认 ${counts.pending} 件` : ""}
-                </p>
-              </div>
-              <span className="ml-auto shrink-0 rounded-full bg-[var(--green-bg)] px-2.5 py-1 text-xs font-semibold text-[var(--green)]">
-                在岗
-              </span>
-            </div>
-            <dl className="mt-4 space-y-2.5 text-sm leading-relaxed">
-              <div>
-                <dt className="font-semibold text-[var(--accent)]">职责</dt>
-                <dd className="opacity-90">
-                  你只给信息加图片，其余他自己填：拆字段、定大分类与子类、在管理后台发布，上架后截图核对首页效果。支持批量：多条信息加多张图片，他按顺序匹配文字和图片逐件发布。
-                </dd>
-              </div>
-              <div>
-                <dt className="font-semibold text-[var(--accent)]">怎么派活</dt>
-                <dd className="opacity-90">
-                  按这个格式给文字（一行一件，可多行），图片和文字一起给他，第几行配第几张图：
-                  <span className="mt-1 block rounded-lg bg-white/10 px-3 py-2 font-medium">
-                    {FORMAT_HINT}
-                  </span>
-                  <span className="mt-1 block opacity-75">
-                    例：苹果 Ultra4　黑色　49MM　100%，27.9.18　A　系统27 全套　4800
-                  </span>
-                  在下面粘贴多行、一次选上多张图片就行；也可以直接在对话里把多张图片和多条信息一起发给 Muse，他按顺序匹配发布。
-                </dd>
-              </div>
-              <div>
-                <dt className="font-semibold text-[var(--accent)]">约定</dt>
-                <dd className="opacity-90">
-                  价格、成色不编造，没给的信息先问你；发布前先给你确认整理好的信息，你点头才真正上架。
-                </dd>
-              </div>
-            </dl>
-          </div>
-
-          <div className="mt-3 grid grid-cols-2 gap-3">
-            {[1, 2].map((n) => (
+      <main className="mx-auto w-full max-w-4xl px-3 pb-10 sm:px-4">
+        {/* ---- 办公室场景：成员悬浮标签 ---- */}
+        <section aria-label="东兴数码办公室" className="pt-3">
+          <div className="relative aspect-[16/9] overflow-hidden rounded-2xl border border-[var(--border)]">
+            <img
+              src={officeScene as string}
+              alt="夜晚高层办公室插画：落地窗外城市夜景，室内多工位多显示器，暖色灯光"
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+            {MEMBERS.map((m) => (
               <button
-                key={n}
+                key={m.id}
                 type="button"
-                aria-label={`空位 ${n}，后续可添加角色`}
-                onClick={() => setNotice("想加新角色（比如客服、记账），直接在对话里告诉 Muse 就行。")}
-                className="rounded-[var(--radius)] border-2 border-dashed border-[var(--border)] px-4 py-4 text-left text-sm text-[var(--dim)]"
+                aria-pressed={selectedMember === m.id}
+                aria-label={`选择成员 ${m.name}`}
+                onClick={() => setSelectedMember(m.id)}
+                style={{ left: m.labelPos.left, top: m.labelPos.top }}
+                className={`absolute flex min-h-0 -translate-x-1/2 -translate-y-1/2 items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm transition-colors sm:gap-1.5 sm:px-2 sm:py-1 sm:text-[11px] ${
+                  selectedMember === m.id
+                    ? "border-[var(--accent)] bg-black/80 shadow-[0_0_0_1px_var(--accent)]"
+                    : "border-white/25 bg-black/60"
+                }`}
               >
-                <span className="block text-base font-semibold">空位</span>
-                后续可添加角色
+                <span
+                  aria-hidden="true"
+                  style={{ backgroundColor: m.avatarBg }}
+                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold sm:h-5 sm:w-5 sm:text-[10px]"
+                >
+                  {m.avatarChar}
+                </span>
+                {m.name}
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${m.empty ? "bg-white/40" : "bg-emerald-400"}`}
+                />
+                <span className="hidden text-[10px] text-white/70 sm:inline">{m.status}</span>
               </button>
             ))}
+            <p className="absolute bottom-2 left-3 text-[10px] text-white/85 [text-shadow:0_1px_4px_rgba(0,0,0,0.8)]">
+              点一位成员，给他派任务
+            </p>
+          </div>
+
+          {/* ---- 成员条 ---- */}
+          <div
+            role="group"
+            aria-label="办公室成员"
+            className="mt-2 grid grid-cols-6 overflow-hidden rounded-2xl bg-[var(--strip)]"
+          >
+            {MEMBERS.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={selectedMember === m.id}
+                aria-label={`选择成员 ${m.name}`}
+                onClick={() => setSelectedMember(m.id)}
+                className={`relative flex flex-col items-center gap-0.5 px-1 py-2.5 ${
+                  selectedMember === m.id ? "bg-[var(--strip-active)]" : ""
+                }`}
+              >
+                {selectedMember === m.id && (
+                  <span aria-hidden="true" className="absolute inset-x-0 top-0 h-0.5 bg-[var(--accent)]" />
+                )}
+                <span className="relative">
+                  <span
+                    aria-hidden="true"
+                    style={{ backgroundColor: m.avatarBg }}
+                    className="flex h-10 w-10 items-center justify-center rounded-full text-base font-bold text-white"
+                  >
+                    {m.avatarChar}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-[var(--strip)] ${
+                      m.empty ? "bg-white/40" : "bg-emerald-400"
+                    }`}
+                  />
+                </span>
+                <span className="whitespace-nowrap text-[10px] font-medium text-white/90 sm:text-[11px]">
+                  {m.shortName}
+                </span>
+                <span className="whitespace-nowrap text-[10px] text-white/50">{m.status}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* ---- 选中成员说明卡 ---- */}
+          <div className="mt-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5">
+            {selectedMember === "tiantian" && (
+              <>
+                <div className="flex items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#d95f8e] text-lg font-bold text-white"
+                  >
+                    甜
+                  </span>
+                  <div className="min-w-0">
+                    <h1 className="font-bold">甜甜 · 总控</h1>
+                    <p className="text-sm text-[var(--dim)]">
+                      <span aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-full bg-emerald-400" />
+                      待命 · 东兴数码（沈阳市大东区东北通讯市场北区一楼B19）
+                    </p>
+                  </div>
+                </div>
+                <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
+                  找总控直接在聊天里说，不用在这里派单。给商品发布员派活，点上方他的头像即可；想加新角色，也直接在对话里告诉甜甜。
+                </p>
+                <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+                  {(
+                    [
+                      ["待确认", counts.pending],
+                      ["发布中", counts.publishing],
+                      ["已发布", counts.published],
+                    ] as const
+                  ).map(([label, n]) => (
+                    <div key={label} className="rounded-lg bg-[var(--surface-alt)] px-2 py-2.5">
+                      <p className="text-lg font-bold tabular-nums">{n}</p>
+                      <p className="text-xs text-[var(--dim)]">{label}</p>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedMember("publisher")}
+                  className="mt-4 rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[var(--on-accent)]"
+                >
+                  去商品发布员那派活
+                </button>
+              </>
+            )}
+
+            {selectedMember === "publisher" && (
+              <>
+                <div className="flex items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-lg font-bold text-[var(--on-accent)]"
+                  >
+                    发
+                  </span>
+                  <div className="min-w-0">
+                    <h1 className="font-bold">商品发布员</h1>
+                    <p className="text-sm text-[var(--dim)]">
+                      <span aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-full bg-emerald-400" />
+                      待命 · 负责把商品上架到「东兴数码」小程序
+                      {counts.publishing > 0 ? ` · 正在发布 ${counts.publishing} 件` : ""}
+                      {counts.pending > 0 ? ` · 待确认 ${counts.pending} 件` : ""}
+                    </p>
+                  </div>
+                </div>
+                <dl className="mt-4 space-y-2.5 text-sm leading-relaxed">
+                  <div>
+                    <dt className="font-semibold text-[var(--accent)]">职责</dt>
+                    <dd className="text-[var(--dim)]">
+                      你只给信息加图片，其余他自己填：拆字段、定大分类与子类、在管理后台发布，上架后截图核对首页效果。小程序商品没有名称，型号、颜色、尺寸、电池、保修、成色、详情全部拼进简介，只另填价格、分类和图片。支持批量：多条信息加多张图片，他按顺序匹配文字和图片逐件发布。
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="font-semibold text-[var(--accent)]">怎么派活</dt>
+                    <dd className="text-[var(--dim)]">
+                      按这个格式给文字（一行一件，可多行），图片和文字一起给他，第几行配第几张图：
+                      <span className="mt-1 block rounded-lg bg-[var(--surface-alt)] px-3 py-2 font-medium text-[var(--text)]">
+                        {FORMAT_HINT}
+                      </span>
+                      <span className="mt-1 block">
+                        例：苹果 Ultra4　黑色　49MM　100%，27.9.18　A　系统27 全套　4800
+                      </span>
+                      在下面粘贴多行、一次选上多张图片就行；也可以直接在对话里把多张图片和多条信息一起发给 Muse，他按顺序匹配发布。
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="font-semibold text-[var(--accent)]">约定</dt>
+                    <dd className="text-[var(--dim)]">
+                      价格、成色不编造，没给的信息先问你；发布前先给你确认整理好的信息，你点头才真正上架。
+                    </dd>
+                  </div>
+                </dl>
+              </>
+            )}
+
+            {selectedMember !== "tiantian" && selectedMember !== "publisher" && (
+              <>
+                <div className="flex items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#3a4566] text-lg font-bold text-white"
+                  >
+                    ＋
+                  </span>
+                  <div className="min-w-0">
+                    <h1 className="font-bold">空位</h1>
+                    <p className="text-sm text-[var(--dim)]">待添加 · 这个工位还空着</p>
+                  </div>
+                </div>
+                <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
+                  想加新角色（比如客服、记账、修图），直接在对话里告诉甜甜，她会把人招进来坐这个工位。
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSelectedMember("tiantian")}
+                  className="mt-4 rounded-full border border-[var(--border)] px-4 py-2 text-sm font-medium"
+                >
+                  找甜甜 · 总控
+                </button>
+              </>
+            )}
           </div>
         </section>
 
@@ -437,6 +648,8 @@ export function App() {
           </p>
         )}
 
+        {selectedMember === "publisher" && (
+          <>
         {/* ---- 发布队列 ---- */}
         <section aria-label="商品发布任务队列" className="mt-8">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -485,7 +698,7 @@ export function App() {
               aria-label={editing ? "编辑发布任务" : "批量给发布员商品"}
             >
               <h3 className="font-bold">
-                {editing ? `编辑：${editing.name}` : "批量给发布员商品"}
+                {editing ? "编辑商品" : "批量给发布员商品"}
               </h3>
               <p className="mt-1 text-sm text-[var(--dim)]">
                 {editing
@@ -654,18 +867,17 @@ export function App() {
                               </p>
                             ) : (
                               <>
-                                <p className="font-bold">
-                                  {item.name}{" "}
-                                  <span className="tabular-nums text-[var(--accent)]">
+                                <p className="leading-relaxed">{item.description}</p>
+                                <p className="mt-1">
+                                  <span className="font-bold tabular-nums text-[var(--accent)]">
                                     {item.price !== null ? formatPrice(item.price) : ""}
+                                  </span>{" "}
+                                  <span className="text-[var(--dim)]">
+                                    {item.category
+                                      ? `${item.category}${item.subcategory ? ` / ${item.subcategory}` : ""}`
+                                      : "分类待发布员判断"}
                                   </span>
                                 </p>
-                                <p className="mt-0.5 text-[var(--dim)]">
-                                  {item.category
-                                    ? `${item.category}${item.subcategory ? ` / ${item.subcategory}` : ""}`
-                                    : "分类待发布员判断"}
-                                </p>
-                                <p className="mt-0.5 leading-relaxed">{item.description}</p>
                               </>
                             )}
                           </div>
@@ -689,18 +901,17 @@ export function App() {
                         <img src={formPreview} alt="商品图片预览" className="h-16 w-16 shrink-0 rounded-lg object-cover" />
                       )}
                       <div className="min-w-0 text-sm">
-                        <p className="font-bold">
-                          {effective.name}{" "}
-                          <span className="tabular-nums text-[var(--accent)]">
+                        <p className="leading-relaxed">{effective.description}</p>
+                        <p className="mt-1">
+                          <span className="font-bold tabular-nums text-[var(--accent)]">
                             {effective.price !== null ? formatPrice(effective.price) : ""}
+                          </span>{" "}
+                          <span className="text-[var(--dim)]">
+                            {effective.category
+                              ? `${effective.category}${effective.subcategory ? ` / ${effective.subcategory}` : ""}`
+                              : "分类待发布员判断"}
                           </span>
                         </p>
-                        <p className="mt-0.5 text-[var(--dim)]">
-                          {effective.category
-                            ? `${effective.category}${effective.subcategory ? ` / ${effective.subcategory}` : ""}`
-                            : "分类待发布员判断"}
-                        </p>
-                        <p className="mt-0.5 leading-relaxed">{effective.description}</p>
                       </div>
                     </div>
                   )}
@@ -801,6 +1012,8 @@ export function App() {
             ))}
           </div>
         </section>
+          </>
+        )}
       </main>
     </div>
   );
@@ -835,7 +1048,7 @@ function TaskCard({
         {image ? (
           <img
             src={image}
-            alt={`${task.name} 实拍图`}
+            alt="商品实拍图"
             className="h-24 w-24 shrink-0 rounded-lg object-cover"
           />
         ) : (
@@ -845,7 +1058,7 @@ function TaskCard({
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2">
-            <h3 className="min-w-0 flex-1 font-bold leading-snug">{task.name}</h3>
+            <p className="min-w-0 flex-1 leading-relaxed">{task.description}</p>
             <span
               className="shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold"
               style={{ color: meta.color, backgroundColor: meta.bg }}
@@ -853,13 +1066,14 @@ function TaskCard({
               {meta.label}
             </span>
           </div>
-          <p className="mt-1 text-xl font-bold tabular-nums text-[var(--accent)]">
-            {formatPrice(task.price)}
+          <p className="mt-1.5">
+            <span className="text-xl font-bold tabular-nums text-[var(--accent)]">
+              {formatPrice(task.price)}
+            </span>
+            {categoryLine && (
+              <span className="ml-2 text-sm text-[var(--dim)]">{categoryLine}</span>
+            )}
           </p>
-          {categoryLine && <p className="mt-0.5 text-sm text-[var(--dim)]">{categoryLine}</p>}
-          {task.description && (
-            <p className="mt-1 text-sm leading-relaxed">{task.description}</p>
-          )}
           {task.note && (
             <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">备注：{task.note}</p>
           )}
@@ -873,7 +1087,7 @@ function TaskCard({
 
       {confirmDelete ? (
         <div className="mt-3 flex items-center gap-2 rounded-lg bg-[var(--grey-bg)] px-3 py-2 text-sm">
-          <span className="flex-1">确定删除「{task.name}」？</span>
+          <span className="flex-1">确定删除「{taskLabel(task)}」？</span>
           <button
             type="button"
             disabled={busy}
@@ -945,7 +1159,7 @@ function TaskCard({
           <button
             type="button"
             onClick={onEdit}
-            aria-label={`编辑 ${task.name}`}
+            aria-label={`编辑 ${taskLabel(task)}`}
             className="rounded-full border border-[var(--border)] px-4 py-2 text-sm font-medium"
           >
             编辑
@@ -953,7 +1167,7 @@ function TaskCard({
           <button
             type="button"
             onClick={onAskDelete}
-            aria-label={`删除 ${task.name}`}
+            aria-label={`删除 ${taskLabel(task)}`}
             className="ml-auto rounded-full px-3 py-2 text-sm font-medium text-[var(--danger)]"
           >
             删除
