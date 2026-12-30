@@ -1,0 +1,8 @@
+{
+  "description": "东兴数码的办公室工作台，里面有商品发布员角色，用户提交商品图片和信息后由该角色整理并发布到小程序。",
+  "entry": "client/dist/index.html",
+  "name": "东兴数码办公室",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "dong-xing-shu-ma-ban-gong-shi"
+}
